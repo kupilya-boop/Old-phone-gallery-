@@ -1,0 +1,293 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Коллекция</title>
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#000000">
+<style>
+  :root { color-scheme: light dark; --bg:#fdf8ff; --on-bg:#1d1b20; --fab:#6750a4; --sheet:#ffffff; --sheet-on:#1d1b20; --line:#79747e; --ghost:#e7e0ec; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#000000; --on-bg:#e6e0e9; --fab:#d0bcff; --sheet:#1d1b20; --sheet-on:#e6e0e9; --line:#938f99; --ghost:#36343b; }
+    .fab { color:#381e72 !important; }
+    .btn { color:#381e72 !important; }
+    .btn.ghost { color:#e6e0e9 !important; }
+    #msg { color:#f2b8b5 !important; }
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  body { margin:0; font-family: Roboto, system-ui, sans-serif; background:var(--bg); color:var(--on-bg); }
+  header { padding:28px 20px 12px; font-size:32px; font-weight:600; }
+  .grid { display:grid; grid-template-columns:1fr 1fr; gap:22px 14px; padding:16px 16px 120px; }
+
+  /* Карточка-иконка: фигура с фото и подпись под ней */
+  .card { cursor:pointer; text-align:center; }
+  .shape { width:100%; aspect-ratio:1/1; overflow:hidden; background:var(--c, #e7e0ec); }
+  .shape img { width:100%; height:100%; object-fit:cover; display:block; transform:scale(1.12); }
+  .cap { padding:10px 4px 0; }
+  .name { font-size:16px; font-weight:600; }
+  .year { font-size:13px; opacity:.7; margin-top:2px; }
+
+  .fab { position:fixed; right:20px; bottom:24px; width:68px; height:68px; border-radius:24px; border:none; background:var(--fab); color:#fff; font-size:36px; box-shadow:0 6px 16px rgba(0,0,0,.3); z-index:5; }
+  #panel { display:none; position:fixed; inset:0; background:rgba(0,0,0,.45); z-index:10; align-items:flex-end; justify-content:center; }
+  #panel.open { display:flex; }
+  .sheet { background:var(--sheet); color:var(--sheet-on); width:100%; max-width:480px; border-radius:28px 28px 0 0; padding:24px 20px 28px; }
+  .sheet h3 { margin:0 0 8px; }
+  .sheet input { width:100%; padding:14px; margin:8px 0; border-radius:14px; border:1px solid var(--line); font-size:16px; background:transparent; color:var(--sheet-on); }
+  .btn { display:block; width:100%; padding:16px; margin-top:10px; border-radius:20px; border:none; background:var(--fab); color:#fff; font-size:17px; font-weight:600; }
+  .btn.ghost { background:var(--ghost); color:#1d1b20; }
+  #msg { min-height:20px; color:#b3261e; font-size:14px; margin-top:6px; }
+
+  /* Полноэкранный слой */
+  #full { position:fixed; z-index:20; overflow:hidden; visibility:hidden;
+          transition: top .4s ease, left .4s ease, width .4s ease, height .4s ease, clip-path .4s ease; }
+  #full.show { visibility:visible; }
+  #full img { width:100%; height:62vh; object-fit:cover; display:block; }
+  #full .body { padding:20px 24px 32px; transition: opacity .2s ease; }
+  #full.fade .body { opacity:0; }
+  #full .big { font-size:30px; font-weight:700; }
+  #full .yr { font-size:18px; opacity:.75; margin-top:4px; }
+  #full .row { display:flex; gap:10px; margin-top:20px; }
+  #full .row button { flex:1; padding:14px; border-radius:20px; border:none; font-size:16px; font-weight:600; }
+  #back { background:rgba(255,255,255,.55); color:inherit; }
+  #del { background:rgba(179,38,30,.15); color:#b3261e; }
+</style>
+</head>
+<body>
+<header>Коллекция</header>
+<div class="grid" id="grid"></div>
+<button class="fab" id="add" type="button">+</button>
+
+<div id="full">
+  <img id="fimg" alt="">
+  <div class="body">
+    <div class="big" id="fname"></div>
+    <div class="yr" id="fyear"></div>
+    <div class="row">
+      <button id="back" type="button">Назад</button>
+      <button id="del" type="button">Удалить</button>
+    </div>
+  </div>
+</div>
+
+<div id="panel">
+  <div class="sheet">
+    <h3>Новый телефон</h3>
+    <input id="name" placeholder="Название">
+    <input id="year" placeholder="Год выпуска" inputmode="numeric">
+    <input id="photo" type="file" accept="image/*">
+    <div id="msg"></div>
+    <button class="btn" id="save" type="button">Добавить</button>
+    <button class="btn ghost" id="cancel" type="button">Отмена</button>
+  </div>
+</div>
+
+<script>
+const grid = document.getElementById('grid');
+const panel = document.getElementById('panel');
+const msg = document.getElementById('msg');
+const full = document.getElementById('full');
+let openIndex = -1;
+let openEl = null;
+let phones = [];
+try { phones = JSON.parse(localStorage.getItem('phones') || '[]'); } catch (e) { phones = []; }
+
+function save() { localStorage.setItem('phones', JSON.stringify(phones)); }
+
+// Фигуры в духе Material 3 Expressive. Каждая это многоугольник в процентах.
+// Все фигуры с одинаковым числом точек (48), чтобы они плавно перетекали.
+const N = 180;
+function poly(fn) {
+  const pts = [];
+  for (let i = 0; i < N; i++) {
+    const a = (i / N) * Math.PI * 2;
+    const r = fn(a);
+    pts.push((50 + r * Math.cos(a) * 50).toFixed(2) + '% ' + (50 + r * Math.sin(a) * 50).toFixed(2) + '%');
+  }
+  return 'polygon(' + pts.join(',') + ')';
+}
+const SHAPES = {
+  flower:  poly(a => 0.86 + 0.12 * Math.cos(a * 6)),
+  clover:  poly(a => 0.86 + 0.12 * Math.cos(a * 4)),
+  wavy:    poly(a => 0.92 + 0.07 * Math.cos(a * 10)),
+  cookie:  poly(a => 0.92 + 0.06 * Math.cos(a * 8)),
+  diamond: poly(a => 0.84 + 0.14 * Math.cos(a * 2)),
+  pebble:  poly(a => 0.90 + 0.08 * Math.cos(a * 3 + 1)),
+  sunny:   poly(a => 0.90 + 0.08 * Math.cos(a * 12)),
+  square:  poly(a => Math.min(0.98, 0.98 / Math.max(Math.abs(Math.cos(a)), Math.abs(Math.sin(a)))))
+};
+const SHAPE_NAMES = ['flower', 'clover', 'wavy', 'cookie', 'diamond', 'pebble', 'sunny'];
+const RECT = poly(a => 1.5); // за пределами, т.е. полный прямоугольник
+
+function randomShape() { return SHAPE_NAMES[Math.floor(Math.random() * SHAPE_NAMES.length)]; }
+
+// Сжимаем фото до 800 пикселей по большей стороне
+function shrink(file) {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      const max = 800;
+      const k = Math.min(1, max / Math.max(img.width, img.height));
+      const c = document.createElement('canvas');
+      c.width = Math.round(img.width * k);
+      c.height = Math.round(img.height * k);
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(url);
+      resolve(c.toDataURL('image/jpeg', 0.8));
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('bad image')); };
+    img.src = url;
+  });
+}
+
+function dominantColor(src) {
+  return new Promise(res => {
+    const img = new Image();
+    img.onload = () => {
+      const c = document.createElement('canvas');
+      c.width = c.height = 16;
+      const x = c.getContext('2d');
+      x.drawImage(img, 0, 0, 16, 16);
+      const d = x.getImageData(0, 0, 16, 16).data;
+      let r = 0, g = 0, b = 0, n = 0;
+      for (let i = 0; i < d.length; i += 4) { r += d[i]; g += d[i+1]; b += d[i+2]; n++; }
+      res([r/n, g/n, b/n].map(Math.round));
+    };
+    img.onerror = () => res([231, 224, 236]);
+    img.src = src;
+  });
+}
+
+function tone([r,g,b]) {
+  const mix = v => Math.round(v + (255 - v) * 0.7);
+  return {
+    bg: `rgb(${mix(r)},${mix(g)},${mix(b)})`,
+    dark: `rgb(${Math.round(r*0.25)},${Math.round(g*0.25)},${Math.round(b*0.25)})`,
+    deep: `rgb(${Math.round(r*0.22)},${Math.round(g*0.22)},${Math.round(b*0.22)})`,
+    soft: `rgb(${mix(r)},${mix(g)},${mix(b)})`
+  };
+}
+
+async function render() {
+  grid.innerHTML = '';
+  let changed = false;
+  for (let i = 0; i < phones.length; i++) {
+    const p = phones[i];
+    if (!p.shape) { p.shape = randomShape(); changed = true; }
+    const t = tone(await dominantColor(p.photo));
+    p.bg = t.bg; p.fg = t.dark; p.deep = t.deep; p.soft = t.soft;
+    const el = document.createElement('div');
+    el.className = 'card';
+    const shape = document.createElement('div');
+    shape.className = 'shape';
+    shape.style.setProperty('--c', t.bg);
+    shape.style.clipPath = SHAPES[p.shape];
+    const img = document.createElement('img');
+    img.src = p.photo;
+    shape.appendChild(img);
+    const cap = document.createElement('div');
+    cap.className = 'cap';
+    cap.innerHTML = '<div class="name"></div><div class="year"></div>';
+    cap.querySelector('.name').textContent = p.name;
+    cap.querySelector('.year').textContent = p.year;
+    el.appendChild(shape);
+    el.appendChild(cap);
+    el.addEventListener('click', () => expand(i, shape));
+    grid.appendChild(el);
+  }
+  if (changed) save();
+}
+
+function expand(i, shapeEl) {
+  const p = phones[i];
+  openIndex = i;
+  openEl = shapeEl;
+  const r = shapeEl.getBoundingClientRect();
+  document.getElementById('fimg').src = p.photo;
+  document.getElementById('fname').textContent = p.name;
+  document.getElementById('fyear').textContent = p.year;
+  const isDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+  full.style.background = isDark ? p.deep : p.bg;
+  full.style.color = isDark ? p.soft : p.fg;
+  full.classList.remove('fade');
+  full.style.transition = 'none';
+  full.style.top = r.top + 'px';
+  full.style.left = r.left + 'px';
+  full.style.width = r.width + 'px';
+  full.style.height = r.height + 'px';
+  full.style.clipPath = SHAPES[p.shape];
+  full.classList.add('show');
+  full.getBoundingClientRect();
+  full.style.transition = '';
+  full.style.top = '0px';
+  full.style.left = '0px';
+  full.style.width = '100vw';
+  full.style.height = '100vh';
+  full.style.clipPath = RECT;
+}
+
+function collapse() {
+  if (!openEl) { full.classList.remove('show'); return; }
+  const p = phones[openIndex];
+  full.classList.add('fade');
+  setTimeout(() => {
+    const r = openEl.getBoundingClientRect();
+    full.style.top = r.top + 'px';
+    full.style.left = r.left + 'px';
+    full.style.width = r.width + 'px';
+    full.style.height = r.height + 'px';
+    full.style.clipPath = SHAPES[p.shape];
+    setTimeout(() => {
+      full.classList.remove('show');
+      full.classList.remove('fade');
+      openEl = null; openIndex = -1;
+    }, 400);
+  }, 200);
+}
+
+document.getElementById('back').addEventListener('click', collapse);
+document.getElementById('del').addEventListener('click', () => {
+  if (openIndex < 0) return;
+  if (!confirm('Удалить этот телефон?')) return;
+  phones.splice(openIndex, 1);
+  save();
+  full.classList.remove('show');
+  openEl = null; openIndex = -1;
+  render();
+});
+
+function openPanel() { msg.textContent = ''; panel.classList.add('open'); }
+function closePanel() { panel.classList.remove('open'); }
+
+document.getElementById('add').addEventListener('click', openPanel);
+document.getElementById('cancel').addEventListener('click', closePanel);
+
+document.getElementById('save').addEventListener('click', async () => {
+  const f = document.getElementById('photo').files[0];
+  const name = document.getElementById('name').value.trim();
+  const year = document.getElementById('year').value.trim();
+  if (!name) { msg.textContent = 'Впиши название'; return; }
+  if (!f) { msg.textContent = 'Выбери фото заново'; return; }
+  msg.textContent = 'Обрабатываю фото...';
+  try {
+    const photo = await shrink(f);
+    phones.push({ name, year, photo, shape: randomShape() });
+    save();
+    document.getElementById('name').value = '';
+    document.getElementById('year').value = '';
+    document.getElementById('photo').value = '';
+    closePanel();
+    render();
+  } catch (e) {
+    msg.textContent = 'Не получилось: ' + e.message;
+  }
+});
+
+render();
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('sw.js');
+}
+</script>
+</body>
+</html>
